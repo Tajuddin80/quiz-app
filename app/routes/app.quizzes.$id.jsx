@@ -269,7 +269,6 @@ export const action = async ({ request, params }) => {
     });
   }
 
-  // AUTOMATIC BACKGROUND TAGGING ENGINE FOR PRODUCTS & COLLECTIONS
   for (let qIdx = 0; qIdx < payload.questions.length; qIdx++) {
     const q = payload.questions[qIdx];
     for (let aIdx = 0; aIdx < q.answers.length; aIdx++) {
@@ -504,7 +503,7 @@ export default function QuizEditor() {
       title={quiz.id === "new" ? "Create Recommendation Quiz" : "Edit Quiz"}
       backAction={{ content: "Quizzes", onAction: () => navigate("/app") }}
       primaryAction={{
-        content: "Save Quiz & Auto-Tag",
+        content: "Save Quiz",
         onAction: handleSave,
         loading: isSaving,
       }}
@@ -605,10 +604,9 @@ export default function QuizEditor() {
                             autoComplete="off"
                           />
 
-                          {/* 1. Products Picker */}
                           <BlockStack gap="200">
                             <Select
-                              label="📦 Link Specific Product(s):"
+                              label="Link Specific Product(s):"
                               options={productOptions}
                               onChange={(val) =>
                                 handleSelectProduct(qIndex, aIndex, val)
@@ -637,10 +635,9 @@ export default function QuizEditor() {
                             )}
                           </BlockStack>
 
-                          {/* 2. Variants Picker */}
                           <BlockStack gap="200">
                             <Select
-                              label="✨ Link Specific Product Variant(s):"
+                              label="Link Specific Product Variant(s):"
                               options={variantOptions}
                               onChange={(val) =>
                                 handleSelectVariant(qIndex, aIndex, val)
@@ -669,10 +666,9 @@ export default function QuizEditor() {
                             )}
                           </BlockStack>
 
-                          {/* 3. Collections Picker */}
                           <BlockStack gap="200">
                             <Select
-                              label="📁 Link Entire Collection(s):"
+                              label="Link Entire Collection(s):"
                               options={collectionOptions}
                               onChange={(val) =>
                                 handleSelectCollection(qIndex, aIndex, val)
@@ -701,9 +697,8 @@ export default function QuizEditor() {
                             )}
                           </BlockStack>
 
-                          {/* 4. Custom Tags */}
                           <TextField
-                            label="🏷️ Link Custom Tag(s) (comma-separated):"
+                            label="Link Custom Tag(s) (comma-separated):"
                             value={ans.mappedTags}
                             onChange={(val) =>
                               handleAnswerChange(
@@ -750,7 +745,7 @@ export default function QuizEditor() {
             <Card>
               <BlockStack gap="300">
                 <Text variant="headingMd" as="h3">
-                  🧩 Multi-Entity Aggregation
+                  Multi-Entity Aggregation
                 </Text>
                 <Text variant="bodySm" tone="subdued" as="p">
                   Each answer can link to 4 Shopify data types:

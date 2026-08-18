@@ -32,7 +32,7 @@ export const loader = async ({ request }) => {
       create: { domain: shopDomain },
     });
 
-    const quiz = await prisma.quiz.findFirst({
+    let quiz = await prisma.quiz.findFirst({
       where: {
         shopId: shop.id,
         isActive: true,
@@ -49,6 +49,25 @@ export const loader = async ({ request }) => {
         },
       },
     });
+
+    // Fallback: If no quiz has active=true explicitly, load the latest quiz created
+    if (!quiz) {
+      quiz = await prisma.quiz.findFirst({
+        where: { shopId: shop.id },
+        orderBy: { updatedAt: "desc" },
+        include: {
+          questions: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              answers: {
+                orderBy: { sortOrder: "asc" },
+                include: { mappedTags: true },
+              },
+            },
+          },
+        },
+      });
+    }
 
     if (!quiz) {
       return jsonResponse({
@@ -102,7 +121,6 @@ export const action = async ({ request }) => {
       return jsonResponse({ error: "No answers provided" }, 400);
     }
 
-    // 1. Fetch all selected Answer entity mappings from Prisma
     const selectedAnswerRecords = await prisma.answer.findMany({
       where: {
         id: { in: answerIds },
@@ -112,7 +130,6 @@ export const action = async ({ request }) => {
       },
     });
 
-    // Aggregate entity mappings
     const aggregatedProducts = new Set();
     const aggregatedVariants = new Set();
     const aggregatedCollections = new Set();
@@ -138,7 +155,6 @@ export const action = async ({ request }) => {
     let candidateProducts = [];
 
     if (adminGraphql) {
-      // Build composite search query for GraphQL Admin API
       const searchTerms = [];
 
       userProductIds.forEach((pGid) => {
@@ -185,7 +201,6 @@ export const action = async ({ request }) => {
       candidateProducts = graphqlData?.data?.products?.nodes || [];
     }
 
-    // 3. Multi-Entity Aggregated Weighted Scoring Algorithm
     const userTagsLower = userTags.map((t) => t.toLowerCase());
 
     const scoredProducts = candidateProducts.map((product) => {
@@ -193,13 +208,11 @@ export const action = async ({ request }) => {
       const matchingReasons = [];
       let selectedVariant = product.variants?.nodes?.[0] || null;
 
-      // Rule A: Direct Product match (+2 points)
       if (userProductIds.includes(product.id)) {
         score += 2;
         matchingReasons.push("Direct Product Match");
       }
 
-      // Rule B: Direct Variant match (+3 points & lock variant)
       const matchingVariant = product.variants?.nodes?.find((v) =>
         userVariantIds.includes(v.id)
       );
@@ -209,7 +222,6 @@ export const action = async ({ request }) => {
         matchingReasons.push(`Variant Match: ${matchingVariant.title}`);
       }
 
-      // Rule C: Tag match (+1 point per matching tag)
       const pTagsLower = (product.tags || []).map((t) => t.toLowerCase());
       pTagsLower.forEach((pTag) => {
         if (userTagsLower.includes(pTag)) {
@@ -236,7 +248,6 @@ export const action = async ({ request }) => {
       };
     });
 
-    // Sort by highest score descending
     scoredProducts.sort((a, b) => b.score - a.score);
 
     const top3 = scoredProducts.slice(0, 3);

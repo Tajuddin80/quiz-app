@@ -280,10 +280,10 @@ export default function Index() {
             <Card>
               <BlockStack gap="300">
                 <Text variant="headingMd" as="h3">
-                  💡 How Product Quizzes Work
+                  How Product Quizzes Work
                 </Text>
                 <Text variant="bodySm" tone="subdued" as="p">
-                  Create questions and map each answer to product tags in your store.
+                  Create questions and map each answer to products, variants, collections, or tags in your store.
                 </Text>
                 <Divider />
                 <BlockStack gap="100">
@@ -291,8 +291,8 @@ export default function Index() {
                   <Text variant="bodySm" as="p">Add custom questions and answer options.</Text>
                 </BlockStack>
                 <BlockStack gap="100">
-                  <Text variant="bodySm" fontWeight="bold" as="p">2. Map Tags to Answers:</Text>
-                  <Text variant="bodySm" as="p">Enter matching product tags (e.g. <code>skin-type:oily</code>).</Text>
+                  <Text variant="bodySm" fontWeight="bold" as="p">2. Map Items to Answers:</Text>
+                  <Text variant="bodySm" as="p">Pick products, variants, collections, or custom tags.</Text>
                 </BlockStack>
                 <BlockStack gap="100">
                   <Text variant="bodySm" fontWeight="bold" as="p">3. Storefront Recommendations:</Text>

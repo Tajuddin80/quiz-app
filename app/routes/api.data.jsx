@@ -19,7 +19,22 @@ const parseNumericGid = (gid) => {
 
 export const loader = async ({ request }) => {
   const url = new URL(request.url);
-  const shopDomain = url.searchParams.get("shop");
+  let shopDomain = url.searchParams.get("shop");
+
+  if (!shopDomain) {
+    const referer = request.headers.get("referer");
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        shopDomain = refUrl.hostname;
+      } catch {}
+    }
+  }
+
+  if (!shopDomain) {
+    const firstShop = await prisma.shop.findFirst();
+    shopDomain = firstShop?.domain || "";
+  }
 
   if (!shopDomain) {
     return jsonResponse({ error: "Shop parameter missing" }, 400);
@@ -32,7 +47,7 @@ export const loader = async ({ request }) => {
       create: { domain: shopDomain },
     });
 
-    const quiz = await prisma.quiz.findFirst({
+    let quiz = await prisma.quiz.findFirst({
       where: {
         shopId: shop.id,
         isActive: true,
@@ -51,9 +66,27 @@ export const loader = async ({ request }) => {
     });
 
     if (!quiz) {
+      quiz = await prisma.quiz.findFirst({
+        where: { shopId: shop.id },
+        orderBy: { updatedAt: "desc" },
+        include: {
+          questions: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              answers: {
+                orderBy: { sortOrder: "asc" },
+                include: { mappedTags: true },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    if (!quiz) {
       return jsonResponse({
         enabled: false,
-        message: "No active quiz found for this store.",
+        message: "No quiz found for this store.",
       });
     }
 
@@ -93,6 +126,11 @@ export const action = async ({ request }) => {
     if (!shopDomain) {
       const url = new URL(request.url);
       shopDomain = url.searchParams.get("shop") || "";
+    }
+
+    if (!shopDomain) {
+      const firstShop = await prisma.shop.findFirst();
+      shopDomain = firstShop?.domain || "";
     }
 
     const body = await request.json();

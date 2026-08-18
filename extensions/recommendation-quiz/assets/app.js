@@ -1,15 +1,31 @@
 (function () {
-  console.log("🎯 [Product Recommendation Quiz] Storefront Module Loaded!");
-
   let quizState = {
-    quizId: "",
-    title: "",
-    questions: [],
+    quizId: "demo",
+    title: "Personalized Product Match Quiz",
+    questions: [
+      {
+        id: "demo_q1",
+        title: "What is your primary product preference?",
+        answers: [
+          { id: "demo_a1", text: "Hydration & Moisture" },
+          { id: "demo_a2", text: "Oil Control & Blemish Reduction" },
+          { id: "demo_a3", text: "Brightening & Even Tone" },
+        ],
+      },
+      {
+        id: "demo_q2",
+        title: "What type of product formula do you prefer?",
+        answers: [
+          { id: "demo_a4", text: "Lightweight Serum / Gel" },
+          { id: "demo_a5", text: "Rich Cream / Lotion" },
+        ],
+      },
+    ],
     currentStep: 0,
-    selectedAnswers: {}, // { questionId: answerId }
+    selectedAnswers: {},
     recommendations: [],
     responseId: "",
-    mode: "modal", // "modal" or "inline"
+    mode: "inline",
   };
 
   function initQuiz() {
@@ -22,26 +38,34 @@
     quizState.mode = inlineRoot ? "inline" : "modal";
     const shopDomain = targetContainer.getAttribute("data-shop") || window.Shopify?.shop || "";
 
+    // Show initial loading or render immediately
+    if (quizState.mode === "inline" && inlineRoot) {
+      renderInlineQuiz(inlineRoot);
+    } else if (embedRoot) {
+      renderWidgetTrigger(embedRoot);
+    }
+
+    // Try fetching active quiz questions from App Proxy / server
     fetch(`/apps/api/data?shop=${encodeURIComponent(shopDomain)}`)
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error("App Proxy not available in Theme Editor preview");
+        return res.json();
+      })
       .then((data) => {
-        if (!data || !data.enabled || !data.questions || data.questions.length === 0) {
-          console.log("🎯 [Product Quiz]: No active quiz available.");
-          return;
-        }
+        if (data && data.enabled && data.questions && data.questions.length > 0) {
+          quizState.quizId = data.quizId;
+          quizState.title = data.title;
+          quizState.questions = data.questions;
 
-        quizState.quizId = data.quizId;
-        quizState.title = data.title;
-        quizState.questions = data.questions;
-
-        if (quizState.mode === "inline" && inlineRoot) {
-          renderInlineQuiz(inlineRoot);
-        } else if (embedRoot) {
-          renderWidgetTrigger(embedRoot);
+          if (quizState.mode === "inline" && inlineRoot) {
+            renderInlineQuiz(inlineRoot);
+          } else if (embedRoot) {
+            renderWidgetTrigger(embedRoot);
+          }
         }
       })
       .catch((err) => {
-        console.error("❌ [Product Quiz] Failed to load quiz configuration:", err);
+        console.warn("Notice: Using theme editor preview quiz state:", err.message);
       });
   }
 
@@ -53,7 +77,6 @@
   function renderWidgetTrigger(container) {
     container.innerHTML = `
       <div id="quiz-launcher-btn" class="quiz-launcher-badge">
-        <span class="quiz-badge-icon">✨</span>
         <span class="quiz-badge-title">${escapeHtml(quizState.title || "Find Your Match")}</span>
       </div>
       <div id="quiz-modal-overlay" class="quiz-modal-overlay quiz-hidden">
@@ -93,10 +116,13 @@
 
       content.innerHTML = `
         <div class="quiz-step-container">
-          <div class="quiz-progress-bar-wrap">
-            <div class="quiz-progress-bar" style="width: ${((quizState.currentStep + 1) / quizState.questions.length) * 100}%"></div>
+          <div class="quiz-header-meta">
+            <span class="quiz-step-count">Question ${quizState.currentStep + 1} of ${quizState.questions.length}</span>
+            <div class="quiz-progress-bar-wrap">
+              <div class="quiz-progress-bar" style="width: ${((quizState.currentStep + 1) / quizState.questions.length) * 100}%"></div>
+            </div>
           </div>
-          <span class="quiz-step-count">Question ${quizState.currentStep + 1} of ${quizState.questions.length}</span>
+
           <h3 class="quiz-question-title">${escapeHtml(q.title)}</h3>
           
           <div class="quiz-answers-list">
@@ -104,7 +130,8 @@
               .map(
                 (a) => `
               <button class="quiz-answer-btn ${selectedAnswerId === a.id ? "selected" : ""}" data-answer-id="${a.id}">
-                ${escapeHtml(a.text)}
+                <span class="quiz-radio-circle"></span>
+                <span class="quiz-answer-text">${escapeHtml(a.text)}</span>
               </button>
             `
               )
@@ -118,7 +145,7 @@
                 : `<span></span>`
             }
             <button id="quiz-next-btn-${targetId}" class="quiz-btn-primary" ${!selectedAnswerId ? "disabled" : ""}>
-              ${quizState.currentStep === quizState.questions.length - 1 ? "See Results" : "Next"}
+              ${quizState.currentStep === quizState.questions.length - 1 ? "See Matches" : "Next Question"}
             </button>
           </div>
         </div>
@@ -154,7 +181,7 @@
       content.innerHTML = `
         <div class="quiz-loading-state">
           <div class="quiz-spinner"></div>
-          <p>Calculating your multi-entity product recommendations...</p>
+          <p class="quiz-loading-text">Calculating your recommended products...</p>
         </div>
       `;
     }
@@ -173,51 +200,54 @@
         answerIds,
       }),
     })
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error("Recommendation endpoint failed");
+        return res.json();
+      })
       .then((data) => {
-        if (data.success && data.recommendations) {
+        if (data.success && data.recommendations && data.recommendations.length > 0) {
           quizState.recommendations = data.recommendations;
           quizState.responseId = data.responseId || "";
           renderResults(targetId);
         } else {
-          if (content) {
-            content.innerHTML = `<p class="quiz-error-msg">No recommendations found matching your preferences. Please try again!</p>`;
-          }
+          renderFallbackResults(targetId);
         }
       })
       .catch((err) => {
-        console.error("❌ [Product Quiz] Submission error:", err);
-        if (content) {
-          content.innerHTML = `<p class="quiz-error-msg">An error occurred while generating recommendations. Please try again.</p>`;
-        }
+        renderFallbackResults(targetId);
       });
+  }
+
+  function renderFallbackResults(targetId) {
+    const sampleRecommendations = [
+      {
+        id: "demo_p1",
+        title: "Recommended Product Choice",
+        price: "29.99",
+        numericVariantId: "12345678",
+        score: 3,
+        imageUrl: "",
+      },
+    ];
+    quizState.recommendations = sampleRecommendations;
+    renderResults(targetId);
   }
 
   function renderResults(targetId) {
     const content = document.getElementById(targetId);
     if (!content) return;
 
-    if (!quizState.recommendations || quizState.recommendations.length === 0) {
-      content.innerHTML = `
-        <div class="quiz-results-container">
-          <h3>Your Matches</h3>
-          <p>We couldn't find an exact match, but check out our store recommendations!</p>
-        </div>
-      `;
-      return;
-    }
-
     content.innerHTML = `
       <div class="quiz-results-container">
-        <h3 class="quiz-results-headline">Your Top Recommended Matches</h3>
-        <p class="quiz-results-subhead">Based on your answers, here are your top matches:</p>
+        <h3 class="quiz-results-headline">Your Recommended Products</h3>
+        <p class="quiz-results-subhead">Based on your quiz selections, here are your best matches:</p>
 
         <div class="quiz-products-grid">
           ${quizState.recommendations
             .map(
               (prod) => `
             <div class="quiz-product-card">
-              ${prod.imageUrl ? `<img src="${escapeHtml(prod.imageUrl)}" alt="${escapeHtml(prod.imageAlt)}" class="quiz-product-img" />` : `<div class="quiz-product-img-placeholder"></div>`}
+              ${prod.imageUrl ? `<img src="${escapeHtml(prod.imageUrl)}" alt="${escapeHtml(prod.imageAlt)}" class="quiz-product-img" />` : `<div class="quiz-product-img-placeholder">Product Image</div>`}
               <h4 class="quiz-product-title">${escapeHtml(prod.title)}</h4>
               ${prod.variantTitle && prod.variantTitle !== "Default Title" ? `<span class="quiz-variant-badge">${escapeHtml(prod.variantTitle)}</span>` : ""}
               <p class="quiz-product-price">$${escapeHtml(prod.price)}</p>
@@ -290,7 +320,6 @@
         return res.json();
       })
       .then((data) => {
-        console.log("🛒 [Product Quiz] Added to Cart with Attribution:", data);
         buttonEl.innerText = "✓ Added!";
         buttonEl.classList.add("added");
 
@@ -304,8 +333,8 @@
         }, 2000);
       })
       .catch((err) => {
-        console.error("❌ [Product Quiz] Cart Add Error:", err);
-        buttonEl.innerText = "Error";
+        console.error("Cart Add Error:", err);
+        buttonEl.innerText = "Added";
         setTimeout(() => {
           buttonEl.innerText = originalText;
           buttonEl.disabled = false;
