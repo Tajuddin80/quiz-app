@@ -1,26 +1,8 @@
 (function () {
   let quizState = {
-    quizId: "demo",
-    title: "Personalized Product Match Quiz",
-    questions: [
-      {
-        id: "demo_q1",
-        title: "What is your primary product preference?",
-        answers: [
-          { id: "demo_a1", text: "Hydration & Moisture" },
-          { id: "demo_a2", text: "Oil Control & Blemish Reduction" },
-          { id: "demo_a3", text: "Brightening & Even Tone" },
-        ],
-      },
-      {
-        id: "demo_q2",
-        title: "What type of product formula do you prefer?",
-        answers: [
-          { id: "demo_a4", text: "Lightweight Serum / Gel" },
-          { id: "demo_a5", text: "Rich Cream / Lotion" },
-        ],
-      },
-    ],
+    quizId: "",
+    title: "",
+    questions: [],
     currentStep: 0,
     selectedAnswers: {},
     recommendations: [],
@@ -38,17 +20,20 @@
     quizState.mode = inlineRoot ? "inline" : "modal";
     const shopDomain = targetContainer.getAttribute("data-shop") || window.Shopify?.shop || "";
 
-    // Show initial loading or render immediately
-    if (quizState.mode === "inline" && inlineRoot) {
-      renderInlineQuiz(inlineRoot);
-    } else if (embedRoot) {
-      renderWidgetTrigger(embedRoot);
+    if (inlineRoot) {
+      inlineRoot.innerHTML = `
+        <div class="quiz-inline-card" style="text-align: center; padding: 40px;">
+          <div class="quiz-spinner"></div>
+          <p style="color: #64748b; font-weight: 600;">Loading Storefront Quiz...</p>
+        </div>
+      `;
     }
 
-    // Try fetching active quiz questions from App Proxy / server
-    fetch(`/apps/api/data?shop=${encodeURIComponent(shopDomain)}`)
+    const fetchUrl = `/apps/api/data?shop=${encodeURIComponent(shopDomain)}`;
+
+    fetch(fetchUrl)
       .then((res) => {
-        if (!res.ok) throw new Error("App Proxy not available in Theme Editor preview");
+        if (!res.ok) throw new Error("App Proxy endpoint error");
         return res.json();
       })
       .then((data) => {
@@ -56,17 +41,34 @@
           quizState.quizId = data.quizId;
           quizState.title = data.title;
           quizState.questions = data.questions;
+          quizState.currentStep = 0;
+          quizState.selectedAnswers = {};
 
           if (quizState.mode === "inline" && inlineRoot) {
             renderInlineQuiz(inlineRoot);
           } else if (embedRoot) {
             renderWidgetTrigger(embedRoot);
           }
+        } else {
+          renderNoQuizMessage(inlineRoot || embedRoot);
         }
       })
       .catch((err) => {
-        console.warn("Notice: Using theme editor preview quiz state:", err.message);
+        console.warn("Proxy fetch fallback:", err.message);
+        renderNoQuizMessage(inlineRoot || embedRoot);
       });
+  }
+
+  function renderNoQuizMessage(container) {
+    if (!container) return;
+    container.innerHTML = `
+      <div class="quiz-inline-card" style="text-align: center; padding: 40px;">
+        <h3 class="quiz-question-title">No Active Quiz Configured</h3>
+        <p style="color: #64748b; font-size: 15px;">
+          Please ensure your quiz is set to <strong>Active on Storefront</strong> in your Shopify App Dashboard.
+        </p>
+      </div>
+    `;
   }
 
   function renderInlineQuiz(container) {
@@ -77,7 +79,7 @@
   function renderWidgetTrigger(container) {
     container.innerHTML = `
       <div id="quiz-launcher-btn" class="quiz-launcher-badge">
-        <span class="quiz-badge-title">${escapeHtml(quizState.title || "Find Your Match")}</span>
+        <span class="quiz-badge-title">${escapeHtml(quizState.title || "Take Quiz")}</span>
       </div>
       <div id="quiz-modal-overlay" class="quiz-modal-overlay quiz-hidden">
         <div class="quiz-modal-card">
@@ -181,7 +183,7 @@
       content.innerHTML = `
         <div class="quiz-loading-state">
           <div class="quiz-spinner"></div>
-          <p class="quiz-loading-text">Calculating your recommended products...</p>
+          <p class="quiz-loading-text">Fetching store product recommendations...</p>
         </div>
       `;
     }
@@ -201,7 +203,7 @@
       }),
     })
       .then((res) => {
-        if (!res.ok) throw new Error("Recommendation endpoint failed");
+        if (!res.ok) throw new Error("Recommendation endpoint error");
         return res.json();
       })
       .then((data) => {
@@ -210,27 +212,40 @@
           quizState.responseId = data.responseId || "";
           renderResults(targetId);
         } else {
-          renderFallbackResults(targetId);
+          if (content) {
+            content.innerHTML = `
+              <div class="quiz-results-container" style="text-align: center;">
+                <h3 class="quiz-results-headline">No Matching Products Found</h3>
+                <p class="quiz-results-subhead">No products in your store match the selected options. Please assign products to these options in your Quiz Builder.</p>
+                <button id="quiz-retake-btn-${targetId}" class="quiz-btn-secondary quiz-retake-btn">Retake Quiz</button>
+              </div>
+            `;
+            document.getElementById(`quiz-retake-btn-${targetId}`)?.addEventListener("click", () => {
+              quizState.currentStep = 0;
+              quizState.selectedAnswers = {};
+              quizState.recommendations = [];
+              renderCurrentStep(targetId);
+            });
+          }
         }
       })
       .catch((err) => {
-        renderFallbackResults(targetId);
+        if (content) {
+          content.innerHTML = `
+            <div class="quiz-results-container" style="text-align: center;">
+              <h3 class="quiz-results-headline">Error Loading Products</h3>
+              <p class="quiz-results-subhead">Failed to connect to store recommendation engine.</p>
+              <button id="quiz-retake-btn-${targetId}" class="quiz-btn-secondary quiz-retake-btn">Try Again</button>
+            </div>
+          `;
+          document.getElementById(`quiz-retake-btn-${targetId}`)?.addEventListener("click", () => {
+            quizState.currentStep = 0;
+            quizState.selectedAnswers = {};
+            quizState.recommendations = [];
+            renderCurrentStep(targetId);
+          });
+        }
       });
-  }
-
-  function renderFallbackResults(targetId) {
-    const sampleRecommendations = [
-      {
-        id: "demo_p1",
-        title: "Recommended Product Choice",
-        price: "29.99",
-        numericVariantId: "12345678",
-        score: 3,
-        imageUrl: "",
-      },
-    ];
-    quizState.recommendations = sampleRecommendations;
-    renderResults(targetId);
   }
 
   function renderResults(targetId) {
@@ -239,25 +254,60 @@
 
     content.innerHTML = `
       <div class="quiz-results-container">
-        <h3 class="quiz-results-headline">Your Recommended Products</h3>
-        <p class="quiz-results-subhead">Based on your quiz selections, here are your best matches:</p>
+        <h3 class="quiz-results-headline">Your Store Recommended Products</h3>
+        <p class="quiz-results-subhead">Based on your choices, here are the matching products from our store:</p>
 
         <div class="quiz-products-grid">
           ${quizState.recommendations
             .map(
-              (prod) => `
-            <div class="quiz-product-card">
-              ${prod.imageUrl ? `<img src="${escapeHtml(prod.imageUrl)}" alt="${escapeHtml(prod.imageAlt)}" class="quiz-product-img" />` : `<div class="quiz-product-img-placeholder">Product Image</div>`}
-              <h4 class="quiz-product-title">${escapeHtml(prod.title)}</h4>
-              ${prod.variantTitle && prod.variantTitle !== "Default Title" ? `<span class="quiz-variant-badge">${escapeHtml(prod.variantTitle)}</span>` : ""}
-              <p class="quiz-product-price">$${escapeHtml(prod.price)}</p>
-              ${prod.score > 0 ? `<span class="quiz-match-badge">${prod.score} Match Point${prod.score > 1 ? "s" : ""}</span>` : ""}
-              
-              <button class="quiz-add-to-cart-btn" 
-                data-variant-id="${escapeHtml(prod.numericVariantId)}"
-                data-product-title="${escapeHtml(prod.title)}">
-                Add to Cart
-              </button>
+              (prod, pIdx) => `
+            <div class="quiz-product-card" id="quiz-prod-card-${pIdx}">
+              <div class="quiz-product-media">
+                ${
+                  prod.imageUrl
+                    ? `<img src="${escapeHtml(prod.imageUrl)}" alt="${escapeHtml(prod.imageAlt)}" class="quiz-product-img" />`
+                    : `<div class="quiz-product-img-placeholder">
+                        <svg width="48" height="48" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path></svg>
+                        <span>Store Product</span>
+                       </div>`
+                }
+              </div>
+
+              <div class="quiz-product-details">
+                <h4 class="quiz-product-title">${escapeHtml(prod.title)}</h4>
+                
+                ${
+                  prod.variants && prod.variants.length > 1
+                    ? `
+                    <div class="quiz-variant-selector-wrap">
+                      <select class="quiz-variant-select" data-card-idx="${pIdx}">
+                        ${prod.variants
+                          .map(
+                            (v) => `
+                          <option value="${v.numericId}" data-price="${v.price}">
+                            ${escapeHtml(v.title)} - $${escapeHtml(v.price)}
+                          </option>
+                        `
+                          )
+                          .join("")}
+                      </select>
+                    </div>
+                  `
+                    : prod.variantTitle && prod.variantTitle !== "Default Title"
+                    ? `<span class="quiz-variant-badge">${escapeHtml(prod.variantTitle)}</span>`
+                    : ""
+                }
+
+                <p class="quiz-product-price" id="quiz-price-${pIdx}">$${escapeHtml(prod.price)}</p>
+
+                ${prod.score > 0 ? `<span class="quiz-match-badge">${prod.score} Match Point${prod.score > 1 ? "s" : ""}</span>` : ""}
+
+                <button class="quiz-add-to-cart-btn" 
+                  id="quiz-atc-btn-${pIdx}"
+                  data-variant-id="${escapeHtml(prod.numericVariantId)}">
+                  Add to Cart
+                </button>
+              </div>
             </div>
           `
             )
@@ -267,6 +317,21 @@
         <button id="quiz-retake-btn-${targetId}" class="quiz-btn-secondary quiz-retake-btn">Retake Quiz</button>
       </div>
     `;
+
+    content.querySelectorAll(".quiz-variant-select").forEach((selectEl) => {
+      selectEl.addEventListener("change", (e) => {
+        const cardIdx = e.target.getAttribute("data-card-idx");
+        const selectedOption = e.target.options[e.target.selectedIndex];
+        const newNumericId = selectedOption.value;
+        const newPrice = selectedOption.getAttribute("data-price");
+
+        const atcBtn = document.getElementById(`quiz-atc-btn-${cardIdx}`);
+        const priceEl = document.getElementById(`quiz-price-${cardIdx}`);
+
+        if (atcBtn) atcBtn.setAttribute("data-variant-id", newNumericId);
+        if (priceEl && newPrice) priceEl.innerText = `$${newPrice}`;
+      });
+    });
 
     content.querySelectorAll(".quiz-add-to-cart-btn").forEach((btn) => {
       btn.addEventListener("click", (e) => {
@@ -334,7 +399,7 @@
       })
       .catch((err) => {
         console.error("Cart Add Error:", err);
-        buttonEl.innerText = "Added";
+        buttonEl.innerText = "Error";
         setTimeout(() => {
           buttonEl.innerText = originalText;
           buttonEl.disabled = false;

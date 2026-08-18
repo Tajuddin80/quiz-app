@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import prisma from "../db.server";
-import { authenticate, unauthenticated } from "../shopify.server";
+import { authenticate } from "../shopify.server";
 
 const jsonResponse = (payload, status = 200) =>
   new Response(JSON.stringify(payload), {
@@ -8,6 +8,8 @@ const jsonResponse = (payload, status = 200) =>
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, x-shopify-shop-domain",
     },
   });
 
@@ -18,20 +20,46 @@ const parseNumericGid = (gid) => {
 };
 
 export const loader = async ({ request }) => {
+  if (request.method === "OPTIONS") {
+    return jsonResponse({ ok: true }, 200);
+  }
+
   const url = new URL(request.url);
-  const shopDomain = url.searchParams.get("shop");
+  let shopDomain = url.searchParams.get("shop") || request.headers.get("x-shopify-shop-domain") || "";
 
   if (!shopDomain) {
-    return jsonResponse({ error: "Shop parameter missing" }, 400);
+    try {
+      const { session } = await authenticate.public.appProxy(request);
+      if (session?.shop) shopDomain = session.shop;
+    } catch {}
+  }
+
+  if (!shopDomain) {
+    const referer = request.headers.get("referer");
+    if (referer) {
+      try {
+        const refUrl = new URL(referer);
+        if (refUrl.hostname.includes("myshopify.com")) {
+          shopDomain = refUrl.hostname;
+        }
+      } catch {}
+    }
+  }
+
+  let shop = null;
+  if (shopDomain) {
+    shop = await prisma.shop.findFirst({ where: { domain: shopDomain } });
+  }
+
+  if (!shop) {
+    shop = await prisma.shop.findFirst();
+  }
+
+  if (!shop) {
+    return jsonResponse({ enabled: false, message: "No shop record found" }, 404);
   }
 
   try {
-    const shop = await prisma.shop.upsert({
-      where: { domain: shopDomain },
-      update: {},
-      create: { domain: shopDomain },
-    });
-
     let quiz = await prisma.quiz.findFirst({
       where: {
         shopId: shop.id,
@@ -50,7 +78,6 @@ export const loader = async ({ request }) => {
       },
     });
 
-    // Fallback: If no quiz has active=true explicitly, load the latest quiz created
     if (!quiz) {
       quiz = await prisma.quiz.findFirst({
         where: { shopId: shop.id },
@@ -70,9 +97,26 @@ export const loader = async ({ request }) => {
     }
 
     if (!quiz) {
+      quiz = await prisma.quiz.findFirst({
+        where: { isActive: true },
+        include: {
+          questions: {
+            orderBy: { sortOrder: "asc" },
+            include: {
+              answers: {
+                orderBy: { sortOrder: "asc" },
+                include: { mappedTags: true },
+              },
+            },
+          },
+        },
+      });
+    }
+
+    if (!quiz || !quiz.questions || quiz.questions.length === 0) {
       return jsonResponse({
         enabled: false,
-        message: "No active quiz found for this store.",
+        message: "No active quiz questions found.",
       });
     }
 
@@ -96,22 +140,41 @@ export const loader = async ({ request }) => {
 };
 
 export const action = async ({ request }) => {
+  if (request.method === "OPTIONS") {
+    return jsonResponse({ ok: true }, 200);
+  }
+
   try {
-    let shopDomain = "";
-    let adminGraphql = null;
+    let shopDomain = request.headers.get("x-shopify-shop-domain") || "";
+    let accessToken = "";
 
     try {
-      const { admin, session } = await authenticate.public.appProxy(request);
+      const { session } = await authenticate.public.appProxy(request);
       if (session?.shop) shopDomain = session.shop;
-      if (admin) adminGraphql = admin.graphql;
+      if (session?.accessToken) accessToken = session.accessToken;
     } catch {
       const url = new URL(request.url);
-      shopDomain = url.searchParams.get("shop") || "";
+      if (!shopDomain) shopDomain = url.searchParams.get("shop") || "";
     }
 
     if (!shopDomain) {
-      const url = new URL(request.url);
-      shopDomain = url.searchParams.get("shop") || "";
+      const firstShop = await prisma.shop.findFirst();
+      shopDomain = firstShop?.domain || "";
+    }
+
+    if (!accessToken && shopDomain) {
+      const sessionRec = await prisma.session.findFirst({
+        where: { shop: shopDomain, isOnline: false },
+      });
+      accessToken = sessionRec?.accessToken || "";
+    }
+
+    if (!accessToken) {
+      const firstSession = await prisma.session.findFirst({
+        where: { isOnline: false },
+      });
+      accessToken = firstSession?.accessToken || "";
+      if (firstSession?.shop) shopDomain = firstSession.shop;
     }
 
     const body = await request.json();
@@ -147,58 +210,140 @@ export const action = async ({ request }) => {
     const userCollectionIds = Array.from(aggregatedCollections);
     const userTags = Array.from(aggregatedTags);
 
-    if (!adminGraphql && shopDomain) {
-      const unauth = await unauthenticated.admin(shopDomain);
-      adminGraphql = unauth.admin.graphql;
-    }
-
     let candidateProducts = [];
 
-    if (adminGraphql) {
-      const searchTerms = [];
-
-      userProductIds.forEach((pGid) => {
-        const numId = parseNumericGid(pGid);
-        if (numId) searchTerms.push(`id:${numId}`);
+    const executeAdminGraphql = async (query, variables = {}) => {
+      const res = await fetch(`https://${shopDomain}/admin/api/2024-04/graphql.json`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Shopify-Access-Token": accessToken,
+        },
+        body: JSON.stringify({ query, variables }),
       });
+      return await res.json();
+    };
 
-      userTags.forEach((tag) => {
-        searchTerms.push(`tag:"${tag}"`);
-      });
+    if (accessToken && shopDomain) {
+      const productMap = new Map();
 
-      const searchQuery = searchTerms.length > 0 ? searchTerms.join(" OR ") : null;
-
-      const graphqlResponse = await adminGraphql(
-        `#graphql
-        query getCandidateProducts($query: String) {
-          products(first: 50, query: $query) {
-            nodes {
-              id
-              title
-              handle
-              tags
-              featuredImage {
-                url
-                altText
+      if (userProductIds.length > 0) {
+        try {
+          const directData = await executeAdminGraphql(
+            `query getProductsByIds($ids: [ID!]!) {
+              nodes(ids: $ids) {
+                ... on Product {
+                  id
+                  title
+                  handle
+                  tags
+                  featuredImage {
+                    url
+                    altText
+                  }
+                  variants(first: 20) {
+                    nodes {
+                      id
+                      title
+                      price
+                      availableForSale
+                    }
+                  }
+                }
               }
-              variants(first: 10) {
+            }`,
+            { ids: userProductIds }
+          );
+
+          const directNodes = directData?.data?.nodes || [];
+          directNodes.forEach((node) => {
+            if (node && node.id) {
+              productMap.set(node.id, node);
+            }
+          });
+        } catch (e) {
+          console.error("Direct product query error:", e);
+        }
+      }
+
+      if (userTags.length > 0) {
+        try {
+          const tagSearchQuery = userTags.map((t) => `tag:"${t}"`).join(" OR ");
+          const tagData = await executeAdminGraphql(
+            `query getProductsByTag($query: String!) {
+              products(first: 20, query: $query) {
                 nodes {
                   id
                   title
-                  price
-                  availableForSale
+                  handle
+                  tags
+                  featuredImage {
+                    url
+                    altText
+                  }
+                  variants(first: 20) {
+                    nodes {
+                      id
+                      title
+                      price
+                      availableForSale
+                    }
+                  }
                 }
               }
-            }
-          }
-        }`,
-        {
-          variables: { query: searchQuery },
-        }
-      );
+            }`,
+            { query: tagSearchQuery }
+          );
 
-      const graphqlData = await graphqlResponse.json();
-      candidateProducts = graphqlData?.data?.products?.nodes || [];
+          const tagNodes = tagData?.data?.products?.nodes || [];
+          tagNodes.forEach((node) => {
+            if (node && node.id && !productMap.has(node.id)) {
+              productMap.set(node.id, node);
+            }
+          });
+        } catch (e) {
+          console.error("Tag product query error:", e);
+        }
+      }
+
+      if (productMap.size === 0) {
+        try {
+          const fallbackData = await executeAdminGraphql(
+            `query getStoreProducts {
+              products(first: 6) {
+                nodes {
+                  id
+                  title
+                  handle
+                  tags
+                  featuredImage {
+                    url
+                    altText
+                  }
+                  variants(first: 20) {
+                    nodes {
+                      id
+                      title
+                      price
+                      availableForSale
+                    }
+                  }
+                }
+              }
+            }`
+          );
+          const fallbackNodes = fallbackData?.data?.products?.nodes || [];
+          fallbackNodes.forEach((node) => {
+            if (node && node.id) {
+              productMap.set(node.id, node);
+            }
+          });
+        } catch (e) {
+          console.error("Fallback product query error:", e);
+        }
+      }
+
+      candidateProducts = Array.from(productMap.values());
     }
 
     const userTagsLower = userTags.map((t) => t.toLowerCase());
@@ -230,27 +375,36 @@ export const action = async ({ request }) => {
         }
       });
 
-      const variantGid = selectedVariant?.id || "";
+      const formattedVariants = (product.variants?.nodes || []).map((v) => ({
+        id: v.id,
+        numericId: parseNumericGid(v.id),
+        title: v.title,
+        price: v.price || "0.00",
+        availableForSale: v.availableForSale ?? true,
+      }));
+
+      const defaultVariantGid = selectedVariant?.id || formattedVariants[0]?.id || "";
 
       return {
         id: product.id,
         title: product.title,
         handle: product.handle,
-        variantId: variantGid,
-        numericVariantId: parseNumericGid(variantGid),
+        variantId: defaultVariantGid,
+        numericVariantId: parseNumericGid(defaultVariantGid),
         variantTitle: selectedVariant?.title || "",
-        price: selectedVariant?.price || "0.00",
+        price: selectedVariant?.price || formattedVariants[0]?.price || "0.00",
         availableForSale: selectedVariant?.availableForSale ?? true,
         imageUrl: product.featuredImage?.url || "",
         imageAlt: product.featuredImage?.altText || product.title,
-        score,
+        score: score || 1,
         matchingReasons,
+        variants: formattedVariants,
       };
     });
 
     scoredProducts.sort((a, b) => b.score - a.score);
 
-    const top3 = scoredProducts.slice(0, 3);
+    const top6 = scoredProducts.slice(0, 6);
     const responseId = crypto.randomUUID();
 
     return jsonResponse({
@@ -263,7 +417,7 @@ export const action = async ({ request }) => {
         collectionCount: userCollectionIds.length,
         tags: userTags,
       },
-      recommendations: top3,
+      recommendations: top6,
     });
   } catch (error) {
     console.error("[Quiz App Proxy Action Error]:", error);
