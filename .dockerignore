@@ -1,0 +1,14 @@
+.cache
+build
+node_modules
+npm-debug.log
+Dockerfile
+docker-compose.yml
+.git
+.gitignore
+.github
+.vscode
+.idea
+*.md
+.env
+.env.*

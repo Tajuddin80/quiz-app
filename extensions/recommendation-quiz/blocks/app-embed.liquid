@@ -1,0 +1,11 @@
+<link rel="stylesheet" href="{{ 'style.css' | asset_url }}">
+<div id="product-recommendation-quiz-root" data-shop="{{ shop.permanent_domain }}"></div>
+<script src="{{ 'app.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Recommendation Quiz",
+  "target": "body",
+  "settings": []
+}
+{% endschema %}

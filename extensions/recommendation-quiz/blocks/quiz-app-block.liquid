@@ -1,0 +1,42 @@
+<link rel="stylesheet" href="{{ 'style.css' | asset_url }}">
+
+<div class="recommendation-quiz-inline-block" style="padding: {{ block.settings.padding }}px 0; text-align: center;">
+  {% if block.settings.heading != blank %}
+    <h2 class="quiz-inline-heading" style="color: {{ block.settings.heading_color }}; margin-bottom: 16px;">
+      {{ block.settings.heading }}
+    </h2>
+  {% endif %}
+  <div id="product-recommendation-quiz-inline-root" data-shop="{{ shop.permanent_domain }}"></div>
+</div>
+
+<script src="{{ 'app.js' | asset_url }}" defer></script>
+
+{% schema %}
+{
+  "name": "Quiz Inline Section",
+  "target": "section",
+  "settings": [
+    {
+      "type": "text",
+      "id": "heading",
+      "label": "Section Heading",
+      "default": "Take Our Product Match Quiz"
+    },
+    {
+      "type": "color",
+      "id": "heading_color",
+      "label": "Heading Color",
+      "default": "#202223"
+    },
+    {
+      "type": "range",
+      "id": "padding",
+      "label": "Section Padding (px)",
+      "min": 0,
+      "max": 60,
+      "step": 5,
+      "default": 20
+    }
+  ]
+}
+{% endschema %}

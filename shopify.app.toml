@@ -1,0 +1,42 @@
+client_id = "4246d4a77739f9e14b2eee435f751085"
+name = "recommendation_quiz"
+application_url = "https://example.com"
+embedded = true
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true
+
+[webhooks]
+api_version = "2026-01"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/uninstalled" ]
+  uri = "/webhooks/app/uninstalled"
+
+  [[webhooks.subscriptions]]
+  topics = [ "app/scopes_update" ]
+  uri = "/webhooks/app/scopes_update"
+
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/redact" ]
+  uri = "/webhooks/app/customers_redact"
+  
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "customers/data_request" ]
+  uri = "/webhooks/app/customers_data_request"
+  
+  [[webhooks.subscriptions]]
+  compliance_topics = [ "shop/redact" ]
+  uri = "/webhooks/app/shop_redact"
+
+[access_scopes]
+scopes = "write_app_proxy,read_files,write_files,write_customers,read_customers,write_discounts,read_discounts,read_themes,read_products"
+
+[app_proxy]
+url = "/api/data"
+prefix = "apps"
+subpath = "api"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]

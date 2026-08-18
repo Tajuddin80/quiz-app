@@ -1,0 +1,85 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Session {
+  id                  String    @id
+  shop                String
+  state               String
+  isOnline            Boolean   @default(false)
+  scope               String?
+  expires             DateTime?
+  accessToken         String
+  userId              BigInt?
+  firstName           String?
+  lastName            String?
+  email               String?
+  accountOwner        Boolean   @default(false)
+  locale              String?
+  collaborator        Boolean?  @default(false)
+  emailVerified       Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+model Shop {
+  id        String   @id @default(uuid()) @db.Uuid
+  domain    String   @unique @db.VarChar
+  quizzes   Quiz[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Quiz {
+  id        String     @id @default(uuid()) @db.Uuid
+  shopId    String     @db.Uuid
+  title     String     @db.VarChar
+  isActive  Boolean    @default(true)
+  questions Question[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+}
+
+model Question {
+  id        String   @id @default(uuid()) @db.Uuid
+  quizId    String   @db.Uuid
+  title     String   @db.Text
+  sortOrder Int      @default(0)
+  answers   Answer[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  quiz Quiz @relation(fields: [quizId], references: [id], onDelete: Cascade)
+}
+
+model Answer {
+  id                    String      @id @default(uuid()) @db.Uuid
+  questionId            String      @db.Uuid
+  text                  String      @db.Text
+  sortOrder             Int         @default(0)
+  selectedProductIds    Json?
+  selectedVariantIds    Json?
+  selectedCollectionIds Json?
+  mappedTags            MappedTag[]
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+}
+
+model MappedTag {
+  id       String @id @default(uuid()) @db.Uuid
+  answerId String @db.Uuid
+  tag      String @db.VarChar
+
+  answer Answer @relation(fields: [answerId], references: [id], onDelete: Cascade)
+
+  @@unique([answerId, tag])
+}
