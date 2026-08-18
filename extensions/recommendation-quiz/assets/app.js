@@ -33,7 +33,10 @@
 
     fetch(fetchUrl)
       .then((res) => {
-        if (!res.ok) throw new Error("App Proxy endpoint error");
+        const contentType = res.headers.get("content-type") || "";
+        if (!res.ok || !contentType.includes("application/json")) {
+          throw new Error("Store password or auth required for App Proxy");
+        }
         return res.json();
       })
       .then((data) => {
@@ -54,9 +57,21 @@
         }
       })
       .catch((err) => {
-        console.warn("Proxy fetch fallback:", err.message);
-        renderNoQuizMessage(inlineRoot || embedRoot);
+        console.warn("Proxy fetch notice:", err.message);
+        renderPasswordNotice(inlineRoot || embedRoot);
       });
+  }
+
+  function renderPasswordNotice(container) {
+    if (!container) return;
+    container.innerHTML = `
+      <div class="quiz-inline-card" style="text-align: center; padding: 40px;">
+        <h3 class="quiz-question-title">Unlock Storefront to View Quiz</h3>
+        <p style="color: #64748b; font-size: 15px; max-width: 500px; margin: 0 auto 16px auto;">
+          Your dev store is currently protected by a <strong>Shopify Store Password</strong>. Please enter your store password on the storefront or disable store password protection in <strong>Shopify Admin &rarr; Online Store &rarr; Preferences</strong> to view live quizzes.
+        </p>
+      </div>
+    `;
   }
 
   function renderNoQuizMessage(container) {
