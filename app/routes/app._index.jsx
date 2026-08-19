@@ -25,7 +25,7 @@ export const loader = async ({ request }) => {
   const embedActive = embedData?.embedStatus || false;
   const themeEditorUrl = getEmbededLink(shopDomain);
 
-  const shop = await prisma.shop.upsert({
+  let shop = await prisma.shop.upsert({
     where: { domain: shopDomain },
     update: {},
     create: { domain: shopDomain },
@@ -44,6 +44,42 @@ export const loader = async ({ request }) => {
       },
     },
   });
+
+  // Auto-sync App Host URL to Shop Metafield for storefront fallback
+  try {
+    const currentAppUrl = process.env.SHOPIFY_APP_URL || new URL(request.url).origin;
+    const shopRes = await admin.graphql(`query { shop { id } }`);
+    const shopData = await shopRes.json();
+    const shopGid = shopData?.data?.shop?.id;
+
+    if (shopGid && currentAppUrl) {
+      await admin.graphql(
+        `mutation setAppUrlMetafield($metafields: [MetafieldsSetInput!]!) {
+          metafieldsSet(metafields: $metafields) {
+            userErrors {
+              field
+              message
+            }
+          }
+        }`,
+        {
+          variables: {
+            metafields: [
+              {
+                namespace: "quiz_app",
+                key: "app_url",
+                type: "single_line_text_field",
+                value: currentAppUrl,
+                ownerId: shopGid,
+              },
+            ],
+          },
+        }
+      );
+    }
+  } catch (err) {
+    console.error("[Metafield Sync Error]:", err);
+  }
 
   return {
     shopDomain,
@@ -64,81 +100,7 @@ export const action = async ({ request }) => {
     create: { domain: session.shop },
   });
 
-  if (intent === "seedDemoQuiz") {
-    await prisma.quiz.deleteMany({
-      where: { shopId: shop.id },
-    });
-
-    await prisma.quiz.create({
-      data: {
-        shopId: shop.id,
-        title: "Personalized Skincare Match Quiz",
-        isActive: true,
-        questions: {
-          create: [
-            {
-              title: "What is your primary skin type?",
-              sortOrder: 1,
-              answers: {
-                create: [
-                  {
-                    text: "Oily / Acne Prone",
-                    sortOrder: 1,
-                    mappedTags: {
-                      create: [{ tag: "skin-type:oily" }, { tag: "concern:acne" }],
-                    },
-                  },
-                  {
-                    text: "Dry / Sensitive",
-                    sortOrder: 2,
-                    mappedTags: {
-                      create: [{ tag: "skin-type:dry" }, { tag: "concern:redness" }],
-                    },
-                  },
-                  {
-                    text: "Combination / Normal",
-                    sortOrder: 3,
-                    mappedTags: {
-                      create: [{ tag: "skin-type:combination" }],
-                    },
-                  },
-                ],
-              },
-            },
-            {
-              title: "What skincare goal would you like to achieve?",
-              sortOrder: 2,
-              answers: {
-                create: [
-                  {
-                    text: "Clear Blemishes & Reduce Oil",
-                    sortOrder: 1,
-                    mappedTags: {
-                      create: [{ tag: "concern:acne" }, { tag: "ingredient:salicylic-acid" }],
-                    },
-                  },
-                  {
-                    text: "Deep Hydration & Anti-Aging",
-                    sortOrder: 2,
-                    mappedTags: {
-                      create: [{ tag: "concern:wrinkles" }, { tag: "ingredient:hyaluronic-acid" }],
-                    },
-                  },
-                  {
-                    text: "Brighten Skin & Even Tone",
-                    sortOrder: 3,
-                    mappedTags: {
-                      create: [{ tag: "concern:dullness" }, { tag: "ingredient:vitamin-c" }],
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    });
-  } else if (intent === "toggleQuizStatus") {
+  if (intent === "toggleQuizStatus") {
     const quizId = formData.get("quizId");
     if (quizId) {
       await prisma.quiz.updateMany({
@@ -254,22 +216,14 @@ export default function Index() {
                 <Card>
                   <BlockStack gap="400" align="center">
                     <Text variant="headingMd" as="h2">
-                      No Quizzes Found
+                      No Quizzes Configured Yet
                     </Text>
                     <Text variant="bodyMd" as="p">
-                      Get started by creating your first product recommendation quiz or seed our starter demo quiz!
+                      Create your first product recommendation quiz to start matching your store's products to your customer preferences.
                     </Text>
-                    <InlineStack gap="300">
-                      <Button variant="primary" onClick={() => navigate("/app/quizzes/new")}>
-                        Create New Quiz
-                      </Button>
-                      <fetcher.Form method="post">
-                        <input type="hidden" name="intent" value="seedDemoQuiz" />
-                        <Button submit loading={isSubmitting}>
-                          Seed Starter Demo Quiz
-                        </Button>
-                      </fetcher.Form>
-                    </InlineStack>
+                    <Button variant="primary" onClick={() => navigate("/app/quizzes/new")}>
+                      Create New Quiz
+                    </Button>
                   </BlockStack>
                 </Card>
               )}

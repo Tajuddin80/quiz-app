@@ -6,7 +6,7 @@
       {{ block.settings.heading }}
     </h2>
   {% endif %}
-  <div id="product-recommendation-quiz-inline-root" data-shop="{{ shop.permanent_domain }}"></div>
+  <div id="product-recommendation-quiz-inline-root" data-shop="{{ shop.permanent_domain }}" data-app-url="{{ shop.metafields.quiz_app.app_url.value | default: block.settings.custom_app_url }}"></div>
 </div>
 
 <script src="{{ 'app.js' | asset_url }}" defer></script>
@@ -36,6 +36,12 @@
       "max": 60,
       "step": 5,
       "default": 20
+    },
+    {
+      "type": "text",
+      "id": "custom_app_url",
+      "label": "App Host URL (Dev Store Fallback)",
+      "info": "Optional: Enter app domain if storefront password protection blocks App Proxy on dev store (e.g. https://your-tunnel.ngrok.io)"
     }
   ]
 }

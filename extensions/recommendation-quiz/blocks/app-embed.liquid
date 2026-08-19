@@ -1,5 +1,5 @@
 <link rel="stylesheet" href="{{ 'style.css' | asset_url }}">
-<div id="product-recommendation-quiz-root" data-shop="{{ shop.permanent_domain }}"></div>
+<div id="product-recommendation-quiz-root" data-shop="{{ shop.permanent_domain }}" data-app-url="{{ shop.metafields.quiz_app.app_url.value }}"></div>
 <script src="{{ 'app.js' | asset_url }}" defer></script>
 
 {% schema %}

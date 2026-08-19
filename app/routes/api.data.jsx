@@ -19,6 +19,8 @@ const parseNumericGid = (gid) => {
   return parts[parts.length - 1];
 };
 
+const sanitizeTag = (tag) => String(tag || "").replace(/["\\]/g, "").trim();
+
 export const loader = async ({ request }) => {
   if (request.method === "OPTIONS") {
     return jsonResponse({ ok: true }, 200);
@@ -56,7 +58,7 @@ export const loader = async ({ request }) => {
   }
 
   if (!shop) {
-    return jsonResponse({ enabled: false, message: "No shop record found" }, 404);
+    return jsonResponse({ enabled: false, message: "No active shop found" }, 404);
   }
 
   try {
@@ -177,11 +179,20 @@ export const action = async ({ request }) => {
       if (firstSession?.shop) shopDomain = firstSession.shop;
     }
 
-    const body = await request.json();
-    const { quizId, answerIds } = body;
+    const body = await request.json().catch(() => ({}));
+    const { quizId, answerIds: rawAnswerIds } = body;
 
-    if (!answerIds || !Array.isArray(answerIds) || answerIds.length === 0) {
+    if (!rawAnswerIds || !Array.isArray(rawAnswerIds) || rawAnswerIds.length === 0) {
       return jsonResponse({ error: "No answers provided" }, 400);
+    }
+
+    // Security: sanitize and restrict answerIds array
+    const answerIds = rawAnswerIds
+      .filter((id) => typeof id === "string" && id.trim().length > 0)
+      .slice(0, 50);
+
+    if (answerIds.length === 0) {
+      return jsonResponse({ error: "Invalid answers payload" }, 400);
     }
 
     const selectedAnswerRecords = await prisma.answer.findMany({
@@ -202,7 +213,10 @@ export const action = async ({ request }) => {
       (ans.selectedProductIds || []).forEach((p) => aggregatedProducts.add(p));
       (ans.selectedVariantIds || []).forEach((v) => aggregatedVariants.add(v));
       (ans.selectedCollectionIds || []).forEach((c) => aggregatedCollections.add(c));
-      (ans.mappedTags || []).forEach((t) => aggregatedTags.add(t.tag.trim()));
+      (ans.mappedTags || []).forEach((t) => {
+        const clean = sanitizeTag(t.tag);
+        if (clean) aggregatedTags.add(clean);
+      });
     });
 
     const userProductIds = Array.from(aggregatedProducts);
@@ -226,11 +240,14 @@ export const action = async ({ request }) => {
 
     if (accessToken && shopDomain) {
       const productMap = new Map();
+      const collectionProductSet = new Set();
 
-      if (userProductIds.length > 0) {
+      const targetEntityIds = Array.from(new Set([...userProductIds, ...userVariantIds, ...userCollectionIds]));
+
+      if (targetEntityIds.length > 0) {
         try {
           const directData = await executeAdminGraphql(
-            `query getProductsByIds($ids: [ID!]!) {
+            `query getEntitiesByIds($ids: [ID!]!) {
               nodes(ids: $ids) {
                 ... on Product {
                   id
@@ -241,6 +258,12 @@ export const action = async ({ request }) => {
                     url
                     altText
                   }
+                  images(first: 1) {
+                    nodes {
+                      url
+                      altText
+                    }
+                  }
                   variants(first: 20) {
                     nodes {
                       id
@@ -250,19 +273,92 @@ export const action = async ({ request }) => {
                     }
                   }
                 }
+                ... on ProductVariant {
+                  id
+                  title
+                  price
+                  availableForSale
+                  product {
+                    id
+                    title
+                    handle
+                    tags
+                    featuredImage {
+                      url
+                      altText
+                    }
+                    images(first: 1) {
+                      nodes {
+                        url
+                        altText
+                      }
+                    }
+                    variants(first: 20) {
+                      nodes {
+                        id
+                        title
+                        price
+                        availableForSale
+                      }
+                    }
+                  }
+                }
+                ... on Collection {
+                  id
+                  title
+                  products(first: 20) {
+                    nodes {
+                      id
+                      title
+                      handle
+                      tags
+                      featuredImage {
+                        url
+                        altText
+                      }
+                      images(first: 1) {
+                        nodes {
+                          url
+                          altText
+                        }
+                      }
+                      variants(first: 20) {
+                        nodes {
+                          id
+                          title
+                          price
+                          availableForSale
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }`,
-            { ids: userProductIds }
+            { ids: targetEntityIds }
           );
 
           const directNodes = directData?.data?.nodes || [];
           directNodes.forEach((node) => {
-            if (node && node.id) {
+            if (!node) return;
+            if (node.id && node.title && node.variants) {
+              // Direct Product node
               productMap.set(node.id, node);
+            } else if (node.product && node.product.id) {
+              // ProductVariant node -> extract parent Product
+              productMap.set(node.product.id, node.product);
+            } else if (node.products && Array.isArray(node.products.nodes)) {
+              // Collection node -> extract all Products in Collection
+              node.products.nodes.forEach((prod) => {
+                if (prod && prod.id) {
+                  productMap.set(prod.id, prod);
+                  collectionProductSet.add(prod.id);
+                }
+              });
             }
           });
         } catch (e) {
-          console.error("Direct product query error:", e);
+          console.error("Direct entity query error:", e);
         }
       }
 
@@ -280,6 +376,12 @@ export const action = async ({ request }) => {
                   featuredImage {
                     url
                     altText
+                  }
+                  images(first: 1) {
+                    nodes {
+                      url
+                      altText
+                    }
                   }
                   variants(first: 20) {
                     nodes {
@@ -310,7 +412,7 @@ export const action = async ({ request }) => {
         try {
           const fallbackData = await executeAdminGraphql(
             `query getStoreProducts {
-              products(first: 6) {
+              products(first: 6, query: "status:active") {
                 nodes {
                   id
                   title
@@ -319,6 +421,12 @@ export const action = async ({ request }) => {
                   featuredImage {
                     url
                     altText
+                  }
+                  images(first: 1) {
+                    nodes {
+                      url
+                      altText
+                    }
                   }
                   variants(first: 20) {
                     nodes {
@@ -348,59 +456,77 @@ export const action = async ({ request }) => {
 
     const userTagsLower = userTags.map((t) => t.toLowerCase());
 
-    const scoredProducts = candidateProducts.map((product) => {
-      let score = 0;
-      const matchingReasons = [];
-      let selectedVariant = product.variants?.nodes?.[0] || null;
+    const scoredProducts = candidateProducts
+      .map((product) => {
+        let score = 0;
+        const matchingReasons = [];
 
-      if (userProductIds.includes(product.id)) {
-        score += 2;
-        matchingReasons.push("Direct Product Match");
-      }
+        const allVariants = (product.variants?.nodes || []).map((v) => ({
+          id: v.id,
+          numericId: parseNumericGid(v.id),
+          title: v.title,
+          price: v.price || "0.00",
+          availableForSale: v.availableForSale ?? true,
+        })).filter((v) => Boolean(v.numericId));
 
-      const matchingVariant = product.variants?.nodes?.find((v) =>
-        userVariantIds.includes(v.id)
-      );
-      if (matchingVariant) {
-        score += 3;
-        selectedVariant = matchingVariant;
-        matchingReasons.push(`Variant Match: ${matchingVariant.title}`);
-      }
-
-      const pTagsLower = (product.tags || []).map((t) => t.toLowerCase());
-      pTagsLower.forEach((pTag) => {
-        if (userTagsLower.includes(pTag)) {
-          score += 1;
-          matchingReasons.push(`Tag: ${pTag}`);
+        if (allVariants.length === 0) {
+          return null;
         }
-      });
 
-      const formattedVariants = (product.variants?.nodes || []).map((v) => ({
-        id: v.id,
-        numericId: parseNumericGid(v.id),
-        title: v.title,
-        price: v.price || "0.00",
-        availableForSale: v.availableForSale ?? true,
-      }));
+        // Prefer variants available for sale; if none, fall back to first variant
+        const availableVariants = allVariants.filter((v) => v.availableForSale !== false);
+        const formattedVariants = availableVariants.length > 0 ? availableVariants : allVariants;
 
-      const defaultVariantGid = selectedVariant?.id || formattedVariants[0]?.id || "";
+        if (userProductIds.includes(product.id)) {
+          score += 3;
+          matchingReasons.push("Direct Product Match");
+        }
 
-      return {
-        id: product.id,
-        title: product.title,
-        handle: product.handle,
-        variantId: defaultVariantGid,
-        numericVariantId: parseNumericGid(defaultVariantGid),
-        variantTitle: selectedVariant?.title || "",
-        price: selectedVariant?.price || formattedVariants[0]?.price || "0.00",
-        availableForSale: selectedVariant?.availableForSale ?? true,
-        imageUrl: product.featuredImage?.url || "",
-        imageAlt: product.featuredImage?.altText || product.title,
-        score: score || 1,
-        matchingReasons,
-        variants: formattedVariants,
-      };
-    });
+        const matchingVariantNode = product.variants?.nodes?.find((v) =>
+          userVariantIds.includes(v.id)
+        );
+        const matchingFormattedVariant = matchingVariantNode
+          ? formattedVariants.find((v) => v.id === matchingVariantNode.id) || allVariants.find((v) => v.id === matchingVariantNode.id)
+          : null;
+
+        if (matchingFormattedVariant) {
+          score += 4;
+          matchingReasons.push(`Variant Match: ${matchingFormattedVariant.title}`);
+        }
+
+        if (collectionProductSet.has(product.id)) {
+          score += 2;
+          matchingReasons.push("Collection Match");
+        }
+
+        const pTagsLower = (product.tags || []).map((t) => t.toLowerCase());
+        pTagsLower.forEach((pTag) => {
+          if (userTagsLower.includes(pTag)) {
+            score += 1;
+            matchingReasons.push(`Tag: ${pTag}`);
+          }
+        });
+
+        const defaultVariant = matchingFormattedVariant || formattedVariants[0] || allVariants[0];
+        const mainImage = product.featuredImage || product.images?.nodes?.[0] || null;
+
+        return {
+          id: product.id,
+          title: product.title,
+          handle: product.handle,
+          variantId: defaultVariant.id,
+          numericVariantId: defaultVariant.numericId,
+          variantTitle: defaultVariant.title || "",
+          price: defaultVariant.price || "0.00",
+          availableForSale: defaultVariant.availableForSale,
+          imageUrl: mainImage?.url || "",
+          imageAlt: mainImage?.altText || product.title,
+          score: score || 1,
+          matchingReasons,
+          variants: formattedVariants,
+        };
+      })
+      .filter((p) => p !== null && Boolean(p.numericVariantId));
 
     scoredProducts.sort((a, b) => b.score - a.score);
 
